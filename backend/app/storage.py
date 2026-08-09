@@ -17,9 +17,11 @@ from __future__ import annotations
 import json
 import sqlite3
 import sys
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Iterator
 
 from pydantic import ValidationError
 
@@ -68,13 +70,27 @@ class VerificationStore:
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
 
-    def _connect(self) -> sqlite3.Connection:
-        # A connection per operation: FastAPI runs sync endpoints in a thread
-        # pool, and sqlite3 connections are not safe to share across threads.
-        # At this request volume the open cost is irrelevant.
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        """Open a connection for one operation, commit it, and close it.
+
+        A connection per operation: FastAPI runs sync endpoints in a thread
+        pool, and sqlite3 connections are not safe to share across threads. At
+        this request volume the open cost is irrelevant.
+
+        `sqlite3.Connection.__enter__` only manages the transaction — it commits
+        or rolls back and leaves the connection open, so using it alone would
+        hand every request's file handle to the garbage collector to clean up
+        whenever it next runs. This wraps that transaction block in an explicit
+        close so the handle is released when the call returns.
+        """
         conn = sqlite3.connect(self.db_path, timeout=5.0)
-        conn.execute("PRAGMA journal_mode=WAL")
-        return conn
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def save(self, response: VerdictResponse) -> None:
         """Persist a verdict. Never raises — a failed write must not fail /verify.

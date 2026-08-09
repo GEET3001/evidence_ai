@@ -20,6 +20,7 @@ import app._thread_limits  # noqa: F401  (must precede the faiss/torch imports b
 
 import json
 import re
+import sys
 from dataclasses import dataclass
 
 import faiss
@@ -156,10 +157,17 @@ class RetrievalIndex:
 
         order = np.argsort(-fused)[:top_k]
         results = []
+        orphaned: list[str] = []
         for idx in order:
             passage = self.passages[idx]
             paper = self.papers_by_id.get(passage.paper_id)
             if paper is None:
+                # The index was built against a corpus that no longer contains
+                # this paper. Dropping it is right — an evidence item cannot be
+                # rendered without its source — but doing so silently shrinks
+                # the evidence base and can push a claim under the source floor
+                # for a reason no one can see. Say it happened.
+                orphaned.append(passage.paper_id)
                 continue
             results.append(
                 RetrievedPassage(
@@ -169,5 +177,14 @@ class RetrievalIndex:
                     raw_cosine=float(cosine_scores[idx]),
                     raw_bm25=float(bm25_scores[idx]),
                 )
+            )
+
+        if orphaned:
+            print(
+                f"WARNING: dropped {len(orphaned)} retrieved passage(s) whose paper "
+                f"is missing from {settings.corpus_path.name} "
+                f"(paper_ids: {sorted(set(orphaned))}). The index is stale — rebuild "
+                f"with `python -m app.indexing.build_index`.",
+                file=sys.stderr,
             )
         return SearchResult(passages=results, coverage=coverage)

@@ -75,8 +75,10 @@ class Settings(BaseSettings):
     MIN_MEAN_TOPK_COSINE: float = 0.905
 
     # --- Verdict / insufficient-evidence thresholds ---
-    # Minimum number of distinct sources required before a verdict is issued
-    # rather than "insufficient evidence".
+    # Minimum number of distinct *papers* required before a verdict is issued
+    # rather than "insufficient evidence". Counted over papers rather than
+    # passages on purpose: several chunks of one abstract are one study, and a
+    # floor that they could satisfy would not be measuring what it claims to.
     MIN_RELEVANT_SOURCES: int = 3
     # Minimum *relative* rank score for a passage to count as relevant, applied
     # only after the coverage gate above has established the claim is on-topic.
@@ -84,6 +86,10 @@ class Settings(BaseSettings):
     # Maximum allowed gap between support-share and contradict-share for a
     # verdict to be called "mixed" instead of a clear support/contradict.
     TIE_MARGIN: float = 0.1
+    # Cap on the support-vs-contradict cross product returned to the client.
+    # The pairing is quadratic in the number of directional passages and the
+    # strongest few carry the finding; the rest are noise the reader scrolls past.
+    MAX_CONFLICTING_PAIRS: int = 25
 
 
 settings = Settings()

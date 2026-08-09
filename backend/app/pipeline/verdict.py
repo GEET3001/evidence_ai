@@ -19,6 +19,7 @@ from app.models import (
     Verdict,
     VerdictResponse,
 )
+from app.pipeline.pico import extract_pico
 
 _HIGH_TIERS = {PublicationTier.META_ANALYSIS, PublicationTier.SYSTEMATIC_REVIEW}
 _LOW_TIERS = {PublicationTier.CASE_REPORT, PublicationTier.OTHER}
@@ -62,7 +63,12 @@ def aggregate(
     evidence: list[EvidenceItem],
     coverage: CoverageSignals,
     response_time_ms: float,
+    pico: PICOClaim | None = None,
 ) -> VerdictResponse:
+    # Callers that already extracted PICO — the service does, to decide
+    # population_match per passage — pass it in rather than paying for it twice.
+    pico = pico if pico is not None else extract_pico(claim)
+
     # The coverage gate runs before anything else. Ranking a claim the corpus
     # knows nothing about still produces a top hit and a stance for it, so
     # every downstream count is meaningless until this passes.
@@ -70,7 +76,7 @@ def aggregate(
         return VerdictResponse(
             verification_id=verification_id,
             claim=claim,
-            pico=PICOClaim(raw_claim=claim),
+            pico=pico,
             verdict=Verdict.INSUFFICIENT_EVIDENCE,
             insufficient_reason=InsufficientReason.NOT_COVERED_BY_CORPUS,
             coverage=coverage,
@@ -99,9 +105,16 @@ def aggregate(
     contradict = [e for e in qualifying if e.stance == Stance.CONTRADICT]
     neutral = [e for e in qualifying if e.stance == Stance.NEUTRAL]
     directional_count = len(support) + len(contradict)
+    # Counted over distinct papers, not passages. Three chunks of one abstract
+    # are one study reported three times, and MIN_RELEVANT_SOURCES is a floor
+    # on how many independent studies stand behind a verdict.
+    source_count = len({e.paper.paper_id for e in qualifying})
     insufficient_reason = None
 
-    if len(qualifying) < settings.MIN_RELEVANT_SOURCES or directional_count == 0:
+    too_few_sources = source_count < settings.MIN_RELEVANT_SOURCES
+    nothing_directional = directional_count == 0
+
+    if too_few_sources or nothing_directional:
         verdict = Verdict.INSUFFICIENT_EVIDENCE
         insufficient_reason = InsufficientReason.EVIDENCE_INCONCLUSIVE
         grade = GradeCertainty.VERY_LOW
@@ -121,16 +134,20 @@ def aggregate(
             verdict = Verdict.CONTRADICTED
             grade = GradeCertainty.MODERATE
 
-        grade = _adjust_grade(grade, qualifying, directional_count)
+        grade = _adjust_grade(grade, qualifying, directional_count, source_count)
 
-    conflicting_pairs = [
-        (s.passage.passage_id, c.passage.passage_id) for s in support for c in contradict
-    ]
+    # Only when a verdict was actually issued. Two passages that disagree are
+    # still below the source floor, and rendering a "these papers conflict"
+    # section under a banner that says nothing was decided invites the reader
+    # to draw the conclusion the verdict just declined to draw.
+    conflicting_pairs = (
+        [] if verdict is Verdict.INSUFFICIENT_EVIDENCE else _conflicting_pairs(support, contradict)
+    )
 
     return VerdictResponse(
         verification_id=verification_id,
         claim=claim,
-        pico=PICOClaim(raw_claim=claim),
+        pico=pico,
         verdict=verdict,
         insufficient_reason=insufficient_reason,
         coverage=coverage,
@@ -140,14 +157,40 @@ def aggregate(
         neutral_count=len(neutral),
         evidence=qualifying,
         conflicting_pairs=conflicting_pairs,
-        explanation=_build_explanation(verdict, qualifying, support, contradict, neutral),
-        limitations=_build_limitations(qualifying),
+        explanation=_build_explanation(
+            verdict, qualifying, support, contradict, neutral, source_count
+        ),
+        limitations=_build_limitations(qualifying, source_count),
         response_time_ms=response_time_ms,
     )
 
 
+def _conflicting_pairs(
+    support: list[EvidenceItem], contradict: list[EvidenceItem]
+) -> list[tuple[str, str]]:
+    """Pair supporting passages against contradicting ones, most relevant first.
+
+    The full cross product is quadratic — ten of each is a hundred pairs, which
+    is past the point where a reader gets anything from another one. Truncating
+    unordered would drop pairs arbitrarily, so pairs are ranked by their two
+    passages' combined relevance and the strongest MAX_CONFLICTING_PAIRS kept.
+    """
+    pairs = sorted(
+        ((s, c) for s in support for c in contradict),
+        key=lambda pair: pair[0].relevance_score + pair[1].relevance_score,
+        reverse=True,
+    )
+    return [
+        (s.passage.passage_id, c.passage.passage_id)
+        for s, c in pairs[: settings.MAX_CONFLICTING_PAIRS]
+    ]
+
+
 def _adjust_grade(
-    grade: GradeCertainty, qualifying: list[EvidenceItem], directional_count: int
+    grade: GradeCertainty,
+    qualifying: list[EvidenceItem],
+    directional_count: int,
+    source_count: int,
 ) -> GradeCertainty:
     """Adjust a base grade by the tier and provenance mix of the evidence."""
     n = len(qualifying)
@@ -165,7 +208,8 @@ def _adjust_grade(
         grade = _shift(grade, -1)
     if n and preprint_count / n > _DOWNGRADE_PREPRINT_SHARE:
         grade = _shift(grade, -1)
-    if n == settings.MIN_RELEVANT_SOURCES:
+    # Distinct papers, matching the floor this is measuring distance from.
+    if source_count == settings.MIN_RELEVANT_SOURCES:
         grade = _shift(grade, -1)
     return grade
 
@@ -188,18 +232,12 @@ def _build_explanation(
     support: list[EvidenceItem],
     contradict: list[EvidenceItem],
     neutral: list[EvidenceItem],
+    n_papers: int,
 ) -> str:
     n = len(qualifying)
-    n_papers = len({e.paper.paper_id for e in qualifying})
 
     if verdict == Verdict.INSUFFICIENT_EVIDENCE:
-        return (
-            f"Only {n} passage(s) met the relevance threshold "
-            f"(similarity >= {settings.MIN_SIMILARITY}) for this claim, and/or "
-            f"none had a directional (supporting or contradicting) stance; at "
-            f"least {settings.MIN_RELEVANT_SOURCES} directional sources are "
-            f"required to issue a verdict."
-        )
+        return _build_inconclusive_explanation(n, n_papers, len(support) + len(contradict))
 
     base = (
         f"Retrieved {n} relevant passage(s) from {n_papers} paper(s) "
@@ -217,16 +255,53 @@ def _build_explanation(
     return base + " Contradicting evidence outweighs supporting evidence."
 
 
-def _build_limitations(qualifying: list[EvidenceItem]) -> list[str]:
+def _build_inconclusive_explanation(n: int, n_papers: int, directional_count: int) -> str:
+    """Say which of the two conditions actually failed, and by how much.
+
+    "and/or" is not an explanation. Both conditions can fail at once, but the
+    reader still needs to know whether the corpus returned too little or
+    returned plenty that simply took no side — those call for different next
+    steps, and only one of them is about the size of the corpus.
+    """
+    too_few = n_papers < settings.MIN_RELEVANT_SOURCES
+    reasons = []
+    if too_few:
+        reasons.append(
+            f"only {n_papers} paper(s) cleared the relevance threshold "
+            f"(similarity >= {settings.MIN_SIMILARITY}) out of {n} qualifying "
+            f"passage(s), against a floor of {settings.MIN_RELEVANT_SOURCES} "
+            f"distinct papers"
+        )
+    if directional_count == 0:
+        reasons.append(
+            f"none of the {n} qualifying passage(s) took a directional "
+            f"(supporting or contradicting) position on the claim"
+        )
+
+    return (
+        "No verdict was issued because "
+        + ", and ".join(reasons)
+        + ". The corpus does contain material on this topic — this is a "
+        "statement about the evidence retrieved, not about the corpus's scope."
+    )
+
+
+def _build_limitations(qualifying: list[EvidenceItem], source_count: int) -> list[str]:
     n = len(qualifying)
     if n == 0:
         return ["No passages met the relevance threshold for this claim."]
 
     limitations = []
-    if n == settings.MIN_RELEVANT_SOURCES:
+    if source_count == settings.MIN_RELEVANT_SOURCES:
         limitations.append(
-            f"Evidence base is at the minimum threshold ({n} sources); "
-            "confidence would improve with a larger evidence base."
+            f"Evidence base is at the minimum threshold ({source_count} distinct "
+            "papers); confidence would improve with a larger evidence base."
+        )
+    if n > source_count:
+        limitations.append(
+            f"The {n} passages shown come from {source_count} distinct paper(s), "
+            "so some studies are represented by more than one passage and the "
+            "stance counts weight those studies more heavily."
         )
 
     preprint_count = sum(1 for e in qualifying if e.paper.is_preprint)

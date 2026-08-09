@@ -3,6 +3,7 @@
 - [The offline/online split](#the-offlineonline-split)
 - [Verdict decision tree](#verdict-decision-tree)
 - [Design decisions](#design-decisions)
+- [Tests](#tests)
 - [Not implemented](#not-implemented)
 
 ## The offline/online split
@@ -47,7 +48,7 @@ exactly three routes to `INSUFFICIENT_EVIDENCE`, each with a different cause:
 | Route | Reason returned | What it means |
 |---|---|---|
 | Coverage gate fails | `NOT_COVERED_BY_CORPUS` | Nothing in the corpus is about this claim. Evidence list is returned **empty** and classification never runs. |
-| Fewer than 3 qualifying passages | `EVIDENCE_INCONCLUSIVE` | The corpus covers the topic, but too little cleared the relevance threshold to aggregate. |
+| Fewer than 3 qualifying **papers** | `EVIDENCE_INCONCLUSIVE` | The corpus covers the topic, but too few independent studies cleared the relevance threshold to aggregate. |
 | Zero directional passages | `EVIDENCE_INCONCLUSIVE` | Material was retrieved and classified, but every passage came back neutral. |
 
 The first is a statement about the corpus. The other two are statements about
@@ -55,13 +56,25 @@ the evidence. Collapsing them — which is what the system did before the
 coverage gate existed — is what let "eating chocolate cake improves stock
 market forecasting" come back as a confident `CONTRADICTED`.
 
-> **Naming caveat.** `MIN_RELEVANT_SOURCES` is compared against
-> `len(qualifying)`, which counts **passages, not distinct papers**. Three
-> passages chunked out of one paper satisfy it. The constant's name and its
-> comment in `config.py` both say "sources", so the guarantee is weaker than
-> the name implies. Documented here rather than quietly corrected, because
-> tightening it to distinct papers would change verdicts and belongs with a
-> re-run of the evaluation.
+The explanation names **which** of the two conditions failed rather than
+reporting "and/or". Both can fail at once, but "too little was retrieved" and
+"plenty was retrieved and none of it took a side" call for different next steps,
+and only one of them is about the size of the corpus.
+
+### The source floor counts papers, not passages
+
+`MIN_RELEVANT_SOURCES` is compared against the number of **distinct
+`paper_id`s** among the qualifying evidence. Three passages chunked out of one
+abstract are one study reported three times, and a floor they could satisfy
+would not be measuring what its name says.
+
+Deduplication applies to the floor only. All qualifying passages still appear in
+the evidence list and still count toward the stance tally, because they are
+genuinely separate pieces of text the classifier ran on. That does mean a paper
+split across several passages carries more weight in the support/contradict
+shares than a paper that fits in one — a real limitation, surfaced in the
+per-verdict limitations whenever passages outnumber papers rather than left for
+the reader to infer.
 
 ## Design decisions
 
@@ -226,8 +239,52 @@ The write is best-effort by design: the verdict has already been computed and
 is about to be returned, so a storage failure logs to stderr and is swallowed
 rather than turning a successful verification into a 500.
 
+### PICO is extracted by patterns, and declines rather than guesses
+
+`pipeline/pico.py` pulls Population / Intervention / Comparison / Outcome out of
+a claim with a fixed vocabulary and a handful of regular expressions. No model
+is involved — which is a limit worth stating plainly rather than hiding behind
+the acronym: it handles the shapes claims are usually written in and nothing
+else.
+
+Every extractor returns `None` when it is not confident. That asymmetry is
+deliberate, because `population` is not only displayed — it drives
+`population_match` on every piece of evidence, which is how **indirectness** is
+detected: a study measuring a different group from the one the claim is about.
+Telling a reader that a trial in adults cannot speak to their claim about
+adolescents when it can is a worse failure than telling them nothing.
+
+Two rules keep that honest:
+
+- **Only comparable facets are compared.** Age bands are mutually exclusive, so children vs adults is a real mismatch. "Veterans" and "children" describe different axes and say nothing about each other, so they never produce one.
+- **`None` is not `False`.** A passage that names no population at all is *indeterminate*, not mismatched. An abstract that omits its sample is silent, not contradictory.
+
+The parse never filters evidence. Retrieval and the verdict use the claim
+exactly as written; the elements are reported so the reader can check how their
+claim was read. Both the UI and the report say so at the point of display, and
+the report states the indirect count as a floor rather than a census, since
+detection only fires where a passage names its sample in covered vocabulary.
+
+## Tests
+
+`pytest` from `backend/`. The suite stubs the models and the index, so it needs
+no GPU, no corpus and no network, and runs in about 25 seconds — cheap enough
+to run on every edit, which is the only kind of suite that actually gets run.
+
+What it covers: every terminal in the verdict decision tree including all three
+routes to `INSUFFICIENT_EVIDENCE`, the coverage gate at and around its floors,
+the fusion arithmetic and the raw signals reaching `CoverageSignals`
+un-normalised, chunk/offset alignment, storage round-tripping and failure
+handling, PICO extraction and indirectness, report structure and the ordering of
+the disclaimer, and the API's status codes and `Content-Disposition` forms.
+
+What it does not cover: the models themselves. Whether `bart-large-mnli` labels
+a passage correctly is an evaluation question, measured by
+[`eval/run_evaluation.py`](../eval/run_evaluation.py) and
+[`compare_classifiers.py`](../backend/app/pipeline/compare_classifiers.py)
+against labelled data — not something a unit test can assert.
+
 ## Not implemented
 
-- **PICO extraction.** `PICOClaim` carries only `raw_claim`; `population_match` is always `None`. Claims are retrieved against and assessed exactly as written, and population indirectness is not detected. The UI renders this as explicit blanks rather than hiding the panel.
-- **Automated tests.** Verification has been manual and instrumented: live endpoint calls, the corpus validation report, the classifier comparison script, the coverage calibration script, and the evaluation harness.
 - **A labelled evaluation set.** The harness and the 50 candidate claims exist; the labels do not yet. See [`eval/README.md`](../eval/README.md).
+- **PICO beyond pattern matching.** The vocabulary is fixed, so an intervention or population phrased outside it is reported as not found. Comparison is the weakest element: it relies on explicit comparator phrasing ("compared to", "better than") and finds nothing without it.

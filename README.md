@@ -39,9 +39,10 @@ evidenceai/
 │   │   ├── config.py          # settings, paths, constants
 │   │   ├── ingestion/         # scrapers + API clients
 │   │   ├── indexing/          # chunking, embedding, FAISS
-│   │   └── pipeline/          # retrieval, classification, aggregation
+│   │   ├── pipeline/          # retrieval, PICO, classification, aggregation
 │   │   ├── reporting/         # .docx report generation
 │   │   └── storage.py         # SQLite verdict store
+│   ├── tests/                 # pytest suite; stubs every model
 │   ├── requirements.txt
 │   └── .env.example
 ├── frontend/                  # Next.js app
@@ -100,6 +101,25 @@ npm run dev
 ```
 
 The app will be available at `http://localhost:3000`.
+
+### Tests
+
+```powershell
+cd backend
+.\venv\Scripts\python.exe -m pytest
+```
+
+183 tests in about 25 seconds. The suite stubs the stance model, the embedding
+model and the FAISS index, so it needs no GPU, no built index and no network —
+cheap enough to run on every edit.
+
+It covers the logic, not the models: verdict aggregation including all three
+routes to `INSUFFICIENT_EVIDENCE`, the coverage gate, retrieval fusion and the
+raw signals behind it, chunk/offset alignment, PICO extraction and
+indirectness, the verdict store, the .docx report's structure, and the API's
+status codes and headers. Whether `bart-large-mnli` labels a passage correctly
+is an evaluation question — see `eval/` and
+[Model Provenance](#model-provenance).
 
 ## Demo Mode
 

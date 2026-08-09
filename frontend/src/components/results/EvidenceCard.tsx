@@ -35,9 +35,11 @@ export function EvidenceCard({
   );
 
   // A caption only earns its place when there is something for it to point at.
-  // A neutral passage has no rationale at all, and one whose rationale did not
-  // match is already labelled by the block below — captioning either would be
-  // telling the reader to look at a mark that is not there.
+  // The classifier reports a rationale for every stance including NEUTRAL, but
+  // the sentence it names does not always survive segmentation — a passage
+  // whose rationale failed to match is already labelled by the block below, and
+  // captioning it would be telling the reader to look at a mark that is not
+  // there.
   const hasMark = segments.some((segment) => segment.isRationale);
   const caption =
     variant === "full"

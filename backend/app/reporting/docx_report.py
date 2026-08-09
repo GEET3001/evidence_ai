@@ -700,14 +700,59 @@ def _write_limitations(
     else:
         doc.add_paragraph("None recorded for this evidence set.")
 
-    doc.add_heading("Not implemented", level=2)
-    doc.add_paragraph(
-        "PICO extraction is not implemented. The claim is retrieved against and "
-        "assessed exactly as written, so no population, intervention, "
-        "comparison or outcome elements were parsed out of it, and indirectness "
-        "between the claim's population and a passage's is not detected."
-    )
+    doc.add_heading("How the claim was parsed", level=2)
+    doc.add_paragraph(_pico_limitation(response))
     doc.add_paragraph()
+
+
+def _pico_limitation(response: VerdictResponse) -> str:
+    """State what the PICO parser found, and what it not finding something means.
+
+    Written from the response rather than as fixed text, because "no population
+    was identified" and "the population is children and 3 passages study
+    someone else" are different facts about the same report and a reader acts on
+    them differently.
+    """
+    pico = response.pico
+    found = {
+        "population": pico.population,
+        "intervention": pico.intervention,
+        "comparison": pico.comparison,
+        "outcome": pico.outcome,
+    }
+    named = [f"{label} = {value}" for label, value in found.items() if value]
+
+    base = (
+        "PICO elements are extracted by pattern matching against a fixed "
+        "vocabulary, not by a language model. Retrieval and the verdict use the "
+        "claim exactly as written; the parse is reported so the reading can be "
+        "checked, and is never used to filter evidence. An element left blank "
+        "means the parser did not recognise one, not that the claim lacks one."
+    )
+    if named:
+        base += " Identified for this claim: " + "; ".join(named) + "."
+    else:
+        base += " No elements were identified for this claim."
+
+    if not pico.population:
+        return (
+            base
+            + " Because no population was identified, indirectness — a study "
+            "measuring a different group from the one the claim is about — was "
+            "not assessed for any passage here."
+        )
+
+    indirect = sum(1 for item in response.evidence if item.population_match is False)
+    unknown = sum(1 for item in response.evidence if item.population_match is None)
+    return (
+        base
+        + f" Against the claim's population ({pico.population}), {indirect} of "
+        f"{len(response.evidence)} passages describe a different group and "
+        f"{unknown} state no population that could be compared. Indirectness is "
+        "detected only where a passage names its sample in terms the vocabulary "
+        "covers, so it is a floor on how much indirect evidence is present, not "
+        "a count of it."
+    )
 
 
 def _write_methodology(

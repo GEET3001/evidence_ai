@@ -72,11 +72,20 @@ export function PICOPanel({
 
       {extracted === 0 ? (
         <p className="border-t border-rule bg-sunk px-5 py-3 text-xs leading-relaxed text-muted">
-          Structured PICO extraction is not implemented, so the claim was
-          retrieved against and assessed exactly as written. Nothing here was
-          inferred.
+          Extraction ran and matched none of these elements. It is pattern-based
+          rather than a model, so it recognises the vocabulary it knows and
+          declines otherwise — a blank means nothing was found, never that
+          nothing is there. The claim was retrieved against and assessed exactly
+          as written either way.
         </p>
-      ) : null}
+      ) : (
+        <p className="border-t border-rule bg-sunk px-5 py-3 text-xs leading-relaxed text-muted">
+          Extracted by pattern matching, not by a language model. Retrieval and
+          the verdict use the claim as written — these elements are shown so you
+          can see how it was read, and are not themselves used to filter
+          evidence.
+        </p>
+      )}
     </div>
   );
 }

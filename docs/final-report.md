@@ -528,23 +528,40 @@ it will fail first, in both directions.
 publication tier, preprint share and evidence volume. No reviewer assesses risk
 of bias, imprecision, indirectness or publication bias.
 
-**PICO extraction is not implemented.** Claims are retrieved and assessed
-exactly as written; no population, intervention, comparison or outcome elements
-are parsed, and population indirectness between a claim and a passage is not
-detected. The UI renders explicit blanks rather than hiding this.
+**PICO extraction is pattern-based, not semantic.** Population, intervention,
+comparison and outcome are matched against a fixed vocabulary and a small set of
+regular expressions; anything phrased outside that vocabulary reads as not
+found. Comparison is the weakest of the four, since it depends on explicit
+comparator phrasing. Extraction declines rather than guesses, so a blank means
+nothing was recognised, never that the claim lacks the element — and the parse
+never filters evidence, since retrieval and the verdict use the claim as
+written.
 
-**`MIN_RELEVANT_SOURCES` counts passages, not distinct papers.** Three passages
-chunked from one paper satisfy the source floor, so the "at least 3 sources"
-guarantee is weaker than its name implies.
+**Indirectness detection is a floor, not a census.** `population_match` fires
+only where a passage names its own sample in vocabulary the extractor covers,
+and only comparable facets are compared — age bands contradict each other,
+whereas "veterans" and "children" describe different axes and never produce a
+mismatch. A passage naming no population is reported as indeterminate rather
+than mismatched, so the count of indirect evidence is a lower bound.
+
+**Passages from one paper are weighted more than one paper's worth.** The source
+floor counts distinct papers, but the support and contradict shares are computed
+over passages, so a study split across three chunks contributes three times to
+the tally. Per-verdict limitations state this whenever passages outnumber
+papers, but the shares themselves are not deduplicated.
 
 **A third of the corpus has no study-design tier**, which limits how much the
 certainty grade can weigh evidence quality.
 
-**No automated tests.** Verification has been manual and instrumented: live
-endpoint calls, the corpus validation report, the classifier comparison, the
-coverage calibration, and the evaluation harness against fixtures.
+**Tests cover the logic, not the models.** The 183-test suite exercises verdict
+aggregation, the coverage gate, retrieval arithmetic, chunk offsets, PICO,
+storage and the API — deliberately with every model stubbed. Whether the stance
+classifier labels a passage correctly is an evaluation question, not a unit-test
+one, and it is measured in §5 and §8 rather than here.
 
-**No labelled end-to-end evaluation yet** — see §8.
+**No labelled end-to-end evaluation yet** — see §8. This remains the largest
+gap: the logic is now tested, but the system's accuracy on real claims is
+measured only at the classifier level, never end to end.
 
 ---
 
@@ -568,11 +585,20 @@ meta-analysis abstracts, confidence-interval widths, funnel-plot mentions). A
 principled mapping from those to GRADE domains would make the rating defensible
 rather than merely deterministic.
 
-**PICO extraction and indirectness.** The schema, the UI panel and the
-`population_match` flag all exist; the extraction does not. Structured PICO
-would enable the indirectness signal that matters most in practice — flagging
-when a passage's population differs from the claim's, so that a paediatric trial
-is not silently counted as evidence about adults.
+**PICO extraction beyond a fixed vocabulary.** Pattern matching now covers the
+common shapes and drives a working indirectness signal — on *"Mindfulness-based
+interventions significantly reduce ADHD symptoms in children"* it flags 4 of 10
+retrieved passages as studying a different population. But recall is bounded by
+the vocabulary, and the natural next step is a lightweight extractive model,
+which is also the point at which the "declines rather than guesses" property
+would need re-establishing: a model that always emits a population would trade
+this component's main safety guarantee for coverage.
+
+**Weighting evidence by paper rather than by passage.** The source floor counts
+distinct papers, but the stance shares still count passages, so a study chunked
+into three passages outvotes one that fits in a single passage. Deduplicating
+the shares would change verdicts, so it belongs immediately after the labelled
+evaluation exists — otherwise there is no before-and-after to measure it with.
 
 **Cochrane validation.** The strongest available external check: take Cochrane
 reviews with settled conclusions, phrase them as claims, and compare

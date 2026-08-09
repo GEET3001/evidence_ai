@@ -36,3 +36,8 @@ matplotlib>=3.9.0
 
 # --- Ops ---
 psutil>=6.0.0
+
+# --- Tests ---
+# `pytest` from backend/. The suite stubs the models and the index, so it runs
+# in ~25s and needs no GPU, no corpus and no network.
+pytest>=8.0.0
