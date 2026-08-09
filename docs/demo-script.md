@@ -20,7 +20,7 @@ Run every item. Most of these are failures that only surface on camera.
   - `"passages_indexed": 446` — a 0 here means `data/index/` is missing; run `python -m app.indexing.build_index`.
   - `"rss_mb"` around 900–1000. Much lower usually means models have not finished loading.
 - [ ] **Send one throwaway `/verify` call** before recording. The first request after startup pays for lazy CUDA context initialisation and is several seconds slower than every later one. Do not let the demo's first claim be that request.
-- [ ] **Frontend up at `http://localhost:3000`** with the scope banner visible at the top.
+- [ ] **Frontend up at `http://localhost:4310`** with the scope banner visible at the top. `demo.ps1` starts it there; 3000 is inside a Hyper-V reserved range on this machine and fails to bind. Pass `-FrontendPort` if 4310 is taken too.
 
 **T-5 minutes**
 

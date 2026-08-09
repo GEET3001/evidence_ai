@@ -97,10 +97,28 @@ reported by `nvidia-smi`.
 ```powershell
 cd frontend
 npm install
-npm run dev
+npx next dev --port 4310
 ```
 
-The app will be available at `http://localhost:3000`.
+Note `npx next dev`, not `npm run dev -- --port 4310`: npm 11 parses the
+forwarded `--port` as one of its own config flags and exits without starting
+Next.
+
+The app will be available at `http://localhost:4310`. Or start both servers
+together from the repo root with `.\dev.ps1`, which takes `-FrontendPort` and
+`-BackendPort` if those are taken.
+
+Port 4310 rather than Next's usual 3000 because Windows reserves large TCP
+ranges for Hyper-V, and 3000 commonly falls inside one — binding then fails
+with `EACCES`, which reads like a permissions problem rather than a reserved
+port. List the reserved ranges with:
+
+```powershell
+netsh interface ipv4 show excludedportrange protocol=tcp
+```
+
+Any port works: the API accepts any `localhost` origin, so changing this needs
+no corresponding CORS change.
 
 ### Tests
 
