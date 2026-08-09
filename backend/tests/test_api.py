@@ -161,6 +161,32 @@ class TestReport:
         response = client.get("/verify/00000000-0000-0000-0000-000000000000/report")
         assert response.status_code == 404
 
+    @pytest.mark.parametrize(
+        "origin",
+        ["http://localhost:3000", "http://localhost:4310", "http://127.0.0.1:8080"],
+    )
+    def test_any_localhost_port_is_an_allowed_origin(self, client, service, origin):
+        """Windows reserves TCP ranges that often include 3000.
+
+        Pinning CORS to one port means the dev server silently starting on
+        another produces a wall of CORS failures that read like a backend
+        outage.
+        """
+        client.post("/verify", json={"claim": "A claim."})
+        response = client.get(
+            f"/verify/{service._response.verification_id}/report",
+            headers={"Origin": origin},
+        )
+        assert response.headers.get("access-control-allow-origin") == origin
+
+    def test_a_non_localhost_origin_is_not_allowed(self, client, service):
+        client.post("/verify", json={"claim": "A claim."})
+        response = client.get(
+            f"/verify/{service._response.verification_id}/report",
+            headers={"Origin": "https://evil.example.com"},
+        )
+        assert "access-control-allow-origin" not in response.headers
+
     def test_a_report_for_an_abstention_still_renders(self, client, store, service):
         """No verdict is exactly when someone wants the reasoning on paper."""
         from app.models import InsufficientReason, Verdict

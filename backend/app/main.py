@@ -52,7 +52,13 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    # Any localhost port, not just 3000. Windows reserves large TCP ranges for
+    # Hyper-V (`netsh interface ipv4 show excludedportrange protocol=tcp`), and
+    # 3000 frequently falls inside one — the dev server then starts on some
+    # other port and every request fails CORS for a reason that looks nothing
+    # like a port conflict. This service binds localhost, holds no secrets and
+    # has no auth, so the origin is not what protects it.
+    allow_origin_regex=r"^http://(localhost|127\.0\.0\.1):\d+$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

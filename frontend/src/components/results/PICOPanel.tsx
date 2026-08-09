@@ -58,7 +58,11 @@ export function PICOPanel({
                   </span>
                 )}
                 {key === "population" && indirectCount > 0 ? (
-                  <p className="mt-2 inline-flex items-center gap-2 rounded border border-contradict bg-contradict-soft px-2 py-1 font-mono text-[11px] text-contradict">
+                  // `flex w-fit`, not `inline-flex`: inline it sits flush
+                  // against the population text with no separation and `mt-2`
+                  // does nothing. Its own line keeps the warning distinct from
+                  // the value it is warning about.
+                  <p className="mt-2 flex w-fit items-center gap-2 rounded border border-contradict bg-contradict-soft px-2 py-1 font-mono text-[11px] text-contradict">
                     Indirect evidence — {indirectCount}{" "}
                     {indirectCount === 1 ? "passage studies" : "passages study"} a
                     different population

@@ -52,3 +52,9 @@ Thumbs.db
 # --- Local tooling / personal notes (never committed) ---
 .claude/
 explanation.md
+# Personal documents that happen to sit in the working directory. This repo is
+# public and these carry contact details, so they are ignored by pattern rather
+# than by remembering not to `git add .`
+resume*.pdf
+*resume*.pdf
+*cv*.pdf
