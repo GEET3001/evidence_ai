@@ -50,7 +50,8 @@ Thumbs.db
 .idea/
 
 # --- Local tooling / personal notes (never committed) ---
-.claude/
+# Editor and assistant scratch directories are ignored in .git/info/exclude
+# rather than here, so this file stays limited to the project's own artefacts.
 explanation.md
 # Personal documents that happen to sit in the working directory. This repo is
 # public and these carry contact details, so they are ignored by pattern rather
